@@ -1,2 +1,4 @@
 /razlom.db
 /uploads/
+.env
+.env.*

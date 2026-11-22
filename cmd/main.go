@@ -4,17 +4,24 @@ import (
 	"log"
 	"os"
 
+	config "example/mymodule/internal/connfig"
 	"example/mymodule/internal/handlers"
 	"example/mymodule/internal/model"
 	"example/mymodule/internal/repository"
 	"example/mymodule/internal/servise"
+
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
 
 func main() {
-	sessionSecret := os.Getenv("RAZLOM_SESSION_SECRET")
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatalf("load config: %v", err)
+	}
+
+	sessionSecret := cfg.SessionSecret
 	sessionManager, err := handlers.NewSessionManager(sessionSecret)
 	if err != nil {
 		log.Fatalf("configure sessions: %v", err)
