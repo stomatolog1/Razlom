@@ -51,8 +51,8 @@
       <main class="main-content" id="home">
         <header class="topbar">
           <div class="history-buttons" aria-label="История навигации">
-            <button class="round-button" type="button" aria-label="Назад">‹</button>
-            <button class="round-button" type="button" aria-label="Вперёд">›</button>
+            <button class="round-button" id="history-back-button" type="button" aria-label="Назад">‹</button>
+            <button class="round-button" id="history-forward-button" type="button" aria-label="Вперёд">›</button>
           </div>
           <label class="search-box">
             <span aria-hidden="true">⌕</span>
@@ -73,11 +73,10 @@
                 <p class="eyebrow">ТВОЯ МУЗЫКА, ТВОИ ПРАВИЛА</p>
                 <h1>Слушай своё.</h1>
               </div>
-              <span class="online-note"><span class="status-dot"></span> Сейчас в эфире</span>
             </div>
             <section class="home-section">
               <div class="section-title-row">
-                <div><p class="eyebrow">ТВОЯ КОЛЛЕКЦИЯ</p><h2>Понравившиеся песни</h2></div>
+                <div><p class="eyebrow">ТВОЯ КОЛЛЕКЦИЯ</p><h2 id="liked-section-title">Понравившиеся песни</h2></div>
               </div>
               <div class="track-list" id="liked-track-list" aria-live="polite"></div>
               <p class="empty-state hidden" id="liked-empty">Войди, чтобы увидеть понравившиеся песни.</p>
@@ -100,7 +99,6 @@
                 </div>
               </div>
               <div class="track-carousel" id="random-track-carousel" aria-label="Случайные треки"></div>
-              <p class="search-tagline hidden" id="random-end-note">Найдётся в поиске</p>
             </section>
           </section>
 
@@ -206,6 +204,7 @@
           <button class="player-icon" id="previous-track-button" type="button" aria-label="Предыдущий трек">|‹</button>
           <button class="main-play-button" id="player-play-button" type="button" aria-label="Воспроизвести">▶</button>
           <button class="player-icon" id="next-track-button" type="button" aria-label="Следующий трек">›|</button>
+          <button class="player-icon shuffle-button" id="shuffle-collection-button" type="button" aria-label="Shuffle Collection" aria-pressed="false" title="Shuffle Collection">⤨</button>
         </div>
         <div class="timeline">
           <span id="elapsed-time">0:00</span>
@@ -215,10 +214,25 @@
       </div>
       <div class="player-extras">
         <button class="player-icon volume-icon" type="button" aria-label="Громкость">◖</button>
-        <input id="volume-input" class="volume-range" type="range" min="0" max="100" value="65" aria-label="Громкость">
+        <input id="volume-input" class="volume-range" type="range" min="0" max="100" value="50" aria-label="Громкость">
         <button class="player-icon queue-icon" type="button" aria-label="Очередь">☷</button>
       </div>
     </footer>
+
+    <dialog class="modal queue-dialog" id="queue-dialog">
+      <section class="queue-content" aria-labelledby="queue-title">
+        <div class="modal-heading">
+          <div>
+            <p class="eyebrow">СЕЙЧАС ИГРАЕТ</p>
+            <h2 id="queue-title">Очередь воспроизведения</h2>
+          </div>
+          <button class="icon-button close-button" type="button" data-close-dialog aria-label="Закрыть">×</button>
+        </div>
+        <p class="queue-collection-name" id="queue-collection-name"></p>
+        <div class="queue-list" id="queue-list" aria-live="polite"></div>
+        <p class="empty-state hidden" id="queue-empty">В очереди пока нет следующих треков.</p>
+      </section>
+    </dialog>
 
     <dialog class="modal" id="track-dialog">
       <form class="modal-form" id="track-form">

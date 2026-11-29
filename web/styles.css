@@ -14,7 +14,24 @@
   font-synthesis: none;
 }
 
-* { box-sizing: border-box; }
+* {
+  box-sizing: border-box;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.track-copy strong, .track-copy span,
+.random-track-info strong, .random-track-info span,
+.repost-card strong, .repost-card > span,
+.suggestion-info strong, .suggestion-info span,
+.public-playlist-info strong, .playlist-link span:not(.playlist-dot):not(.playlist-privacy),
+.playlist-owner, .track-owner-button,
+.now-playing-copy strong, .now-playing-copy span,
+#playlist-title, #profile-title, #user-name, .admin-row-copy strong,
+#search-input {
+  -webkit-user-select: text;
+  user-select: text;
+}
 
 body {
   margin: 0;
@@ -168,6 +185,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   font-size: 19px;
 }
 .round-button:hover { background: #29292b; color: #fff; }
+.round-button:disabled { cursor: default; opacity: .35; }
+.shuffle-button.active { color: var(--orange-bright); }
 .search-box {
   display: flex;
   align-items: center;
@@ -267,14 +286,15 @@ h1 { margin-bottom: 0; font-size: clamp(29px, 3.2vw, 39px); font-weight: 700; }
 .text-button span { margin-left: 4px; color: #77747a; }
 .public-playlists { margin-top: 37px; }
 .public-playlist-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.public-playlist-card { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 11px; border: 1px solid #28282b; border-radius: 8px; background: #19191b; }
+.public-playlist-card { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 11px; border: 1px solid #28282b; border-radius: 8px; background: #19191b; cursor: pointer; transition: background .15s ease, border-color .15s ease; }
+.public-playlist-card:hover, .public-playlist-card:focus-visible { border-color: #67666a; background: #1c1c1e; }
 .public-playlist-cover { display: grid; width: 52px; height: 52px; flex: none; place-items: center; border-radius: 5px; background: linear-gradient(145deg, var(--playlist-color, #b46a57), #25232a); color: #ffffffc9; font: 700 20px Manrope, sans-serif; }
 .public-playlist-info { display: grid; flex: 1; min-width: 0; gap: 4px; }
 .public-playlist-info strong, .public-playlist-info span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .public-playlist-info strong { font-size: 11px; }
 .public-playlist-info span { color: #89868c; font-size: 9px; }
-.playlist-open-button { justify-self: start; min-height: 26px; padding: 0 9px; font-size: 9px; }
 .playlist-owner, .track-owner-button { border: 0; background: transparent; color: #89868c; cursor: pointer; font-size: 9px; }
+.playlist-owner { flex: none; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
 .playlist-owner:hover, .track-owner-button:hover { color: var(--orange-bright); }
 .profile-view { min-height: 60vh; }
 .profile-section { margin-top: 28px; }
@@ -464,6 +484,19 @@ h1 { margin-bottom: 0; font-size: clamp(29px, 3.2vw, 39px); font-weight: 700; }
 .volume-track { width: 68px; }
 .volume-track span { display: block; width: 62%; height: 100%; background: #b6b2b7; }
 .queue-icon { margin-left: 12px; }
+.queue-content { display: grid; gap: 13px; padding: 25px; }
+.queue-content .modal-heading { margin: 0; }
+.queue-content .modal-heading h2 { font-size: 20px; }
+.queue-collection-name { margin: -7px 0 0; color: var(--muted); font-size: 10px; }
+.queue-list { display: grid; max-height: min(52vh, 430px); overflow-y: auto; }
+.queue-row { display: grid; grid-template-columns: minmax(0, 1fr) 42px 28px; align-items: center; gap: 10px; min-height: 43px; border-bottom: 1px solid #2b2b2e; }
+.queue-track-title { overflow: hidden; color: #e6e2e4; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.queue-track-title.skipped { color: #656369; text-decoration: line-through; }
+.queue-track-duration { color: #858288; font-size: 10px; text-align: right; }
+.queue-remove-button { width: 26px; height: 26px; border: 0; border-radius: 5px; background: transparent; color: #a19fa3; cursor: pointer; font-size: 19px; }
+.queue-remove-button:hover { background: #3a2422; color: #ffc0b5; }
+.queue-remove-button.restore { color: #8bbd95; }
+.queue-remove-button.restore:hover { background: #25352a; color: #b6e0be; }
 .progress-range, .volume-range { height: 4px; margin: 0; accent-color: var(--orange); cursor: pointer; }
 .progress-range { width: 100%; }
 .volume-range { width: 68px; }
@@ -513,7 +546,8 @@ h1 { margin-bottom: 0; font-size: clamp(29px, 3.2vw, 39px); font-weight: 700; }
   .nav-icon { font-size: 17px; }
   .main-content { width: 100%; margin-left: 0; }
   .topbar { height: 62px; gap: 10px; padding: 0 14px; }
-  .history-buttons { display: none; }
+  .history-buttons { gap: 5px; }
+  .history-buttons .round-button { width: 26px; height: 26px; }
   .search-box { width: 100%; }
   .search-box kbd { display: none; }
   .upload-button { min-width: 37px; width: 37px; height: 37px; padding: 0; overflow: hidden; font-size: 0; }
@@ -555,10 +589,12 @@ h1 { margin-bottom: 0; font-size: clamp(29px, 3.2vw, 39px); font-weight: 700; }
   .like-button { margin-left: auto; font-size: 17px; }
   .player-controls { display: contents; }
   .control-buttons { grid-column: 2; grid-row: 1; gap: 10px; margin: 0; }
-  .control-buttons .player-icon:first-child, .control-buttons .player-icon:last-child { display: none; }
+  #previous-track-button, #next-track-button { display: none; }
   .main-play-button { width: 30px; height: 30px; }
   .timeline { grid-column: 1 / -1; grid-row: 2; grid-template-columns: 27px 1fr 27px; gap: 7px; margin-top: 7px; font-size: 7px; }
-  .player-extras { display: none; }
+  .player-extras { position: absolute; top: -38px; right: 10px; display: flex; padding: 5px 8px; border: 1px solid #303033; border-radius: 6px; background: #19191b; }
+  .player-extras .volume-icon, .player-extras .volume-range { display: none; }
+  .queue-icon { margin: 0; }
   .public-playlist-grid { grid-template-columns: 1fr; }
   .public-playlists { margin-top: 29px; }
   .repost-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }

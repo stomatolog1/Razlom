@@ -9,6 +9,10 @@ let currentUser = null;
 let selectedPlaylistId = null;
 let currentTrackId = null;
 let isPlaying = false;
+let playbackQueueIds = [];
+let activeCollectionTrackIds = [];
+let playbackCollectionName = "Все треки";
+let shuffleCollection = false;
 let showingAllTracks = true;
 let newestFirst = true;
 let authMode = "login";
@@ -17,6 +21,13 @@ let adminData = null;
 let profileRepostCount = 25;
 let activeView = "home";
 let refreshInProgress = false;
+let profileUserId = null;
+const queueMetadataLoads = new Map();
+const usernames = new Map();
+const usernameLoads = new Map();
+let navigationHistory = [];
+let navigationIndex = -1;
+const skippedTrackIds = new Set();
 
 const trackList = document.querySelector("#track-list");
 const emptyState = document.querySelector("#empty-state");
@@ -82,12 +93,14 @@ function formatDuration(seconds) {
 }
 
 function mapTrack(track) {
+  const durationSeconds = Number(track.time);
   return {
     id: Number(track.id),
     title: track.name,
     artist: track.artist,
     genre: track.genre,
-    duration: formatDuration(Number(track.time)),
+    duration: formatDuration(durationSeconds),
+    durationKnown: Number.isFinite(durationSeconds) && durationSeconds > 0,
     audioUrl: track.pathToMusic || "",
     uploaderId: Number(track.username),
     cover: coverClasses[Number(track.id) % coverClasses.length],
@@ -120,6 +133,62 @@ function synchronizePlaylists() {
   }
 }
 
+function navigationState() {
+  return {
+    activeView,
+    selectedPlaylistId,
+    showingAllTracks,
+    profileUserId,
+    search: document.querySelector("#search-input").value,
+  };
+}
+
+function recordNavigation() {
+  const state = navigationState();
+  if (navigationIndex >= 0 && JSON.stringify(navigationHistory[navigationIndex]) === JSON.stringify(state)) return;
+  navigationHistory = navigationHistory.slice(0, navigationIndex + 1);
+  navigationHistory.push(state);
+  navigationIndex = navigationHistory.length - 1;
+  updateNavigationButtons();
+}
+
+function replaceNavigation() {
+  if (navigationIndex < 0) {
+    recordNavigation();
+    return;
+  }
+  navigationHistory[navigationIndex] = navigationState();
+}
+
+function updateNavigationButtons() {
+  document.querySelector("#history-back-button").disabled = navigationIndex <= 0;
+  document.querySelector("#history-forward-button").disabled = navigationIndex >= navigationHistory.length - 1;
+}
+
+async function restoreNavigation(direction) {
+  const nextIndex = navigationIndex + direction;
+  if (nextIndex < 0 || nextIndex >= navigationHistory.length) return;
+  navigationIndex = nextIndex;
+  const state = navigationHistory[navigationIndex];
+  updateNavigationButtons();
+  if (!state || typeof state !== "object") return;
+  activeView = state.activeView || "home";
+  selectedPlaylistId = Number.isInteger(state.selectedPlaylistId) ? state.selectedPlaylistId : null;
+  showingAllTracks = state.showingAllTracks !== false;
+  profileUserId = Number.isInteger(state.profileUserId) ? state.profileUserId : null;
+  document.querySelector("#search-input").value = typeof state.search === "string" ? state.search : "";
+  profileData = null;
+  if (activeView === "profile" && profileUserId !== null) {
+    try {
+      profileData = await fetchProfile(profileUserId);
+    } catch (error) {
+      showApiError(`Не удалось открыть профиль: ${error.message}`);
+      activeView = "home";
+    }
+  }
+  render();
+}
+
 async function refreshData({ silent = false } = {}) {
   if (refreshInProgress) return;
   refreshInProgress = true;
@@ -128,7 +197,16 @@ async function refreshData({ silent = false } = {}) {
       api("/api/music"),
       api("/api/playlists"),
     ]);
-    const nextTracks = asArray(musicData, "music").map(mapTrack);
+    const previousTracks = new Map(tracks.map((track) => [track.id, track]));
+    const nextTracks = asArray(musicData, "music").map((rawTrack) => {
+      const track = mapTrack(rawTrack);
+      const previousTrack = previousTracks.get(track.id);
+      if (previousTrack?.durationKnown) {
+        track.duration = previousTrack.duration;
+        track.durationKnown = true;
+      }
+      return track;
+    });
     const nextPublicPlaylists = asArray(publicPlaylistData, "playlists").map(mapPlaylist);
 
     let nextOwnedPlaylists = [];
@@ -146,6 +224,11 @@ async function refreshData({ silent = false } = {}) {
     }
 
     tracks.splice(0, tracks.length, ...nextTracks);
+    playbackQueueIds = playbackQueueIds.filter((id) => nextTracks.some((track) => track.id === id));
+    activeCollectionTrackIds = activeCollectionTrackIds.filter((id) => nextTracks.some((track) => track.id === id));
+    for (const id of skippedTrackIds) {
+      if (!nextTracks.some((track) => track.id === id)) skippedTrackIds.delete(id);
+    }
     publicPlaylists = nextPublicPlaylists;
     ownedPlaylists = nextOwnedPlaylists;
     likedTrackIds = nextLikes;
@@ -187,6 +270,27 @@ function getSelectedPlaylist() {
 
 function ownsPlaylist(playlist) {
   return Boolean(currentUser && playlist && playlist.ownerId === currentUser.id);
+}
+
+function loadUsername(userId) {
+  if (!userId || usernames.has(userId) || usernameLoads.has(userId)) return;
+  const request = api(`/api/users/${userId}`)
+    .then((user) => {
+      usernames.set(userId, user.username);
+      document.querySelectorAll(`[data-profile-name="${userId}"]`).forEach((element) => {
+        element.textContent = user.username;
+      });
+    })
+    .catch((error) => showApiError(`Не удалось загрузить имя пользователя: ${error.message}`))
+    .finally(() => usernameLoads.delete(userId));
+  usernameLoads.set(userId, request);
+}
+
+function attachProfileName(button, userId, fallback) {
+  button.dataset.openProfile = String(userId);
+  button.dataset.profileName = String(userId);
+  button.textContent = usernames.get(userId) || fallback;
+  loadUsername(userId);
 }
 
 function formatTrackCount(count) {
@@ -247,6 +351,10 @@ function renderPlaylistNavigation() {
 function makePlaylistCard(playlist) {
   const card = document.createElement("article");
   card.className = "public-playlist-card";
+  card.tabIndex = 0;
+  card.setAttribute("role", "group");
+  card.setAttribute("aria-label", `Открыть плейлист ${playlist.name}`);
+  card.dataset.selectPlaylist = String(playlist.id);
   card.style.setProperty("--playlist-color", playlist.color);
 
   const cover = document.createElement("div");
@@ -260,13 +368,15 @@ function makePlaylistCard(playlist) {
   const detail = document.createElement("span");
   detail.textContent = `${formatTrackCount(playlist.trackIds.length)} · ${playlist.private ? "Приватный" : "Публичный"}`;
 
-  const open = document.createElement("button");
-  open.className = "outline-button playlist-open-button";
-  open.type = "button";
-  open.dataset.selectPlaylist = String(playlist.id);
-  open.textContent = "Открыть";
-  info.append(name, detail, open);
+  info.append(name, detail);
   card.append(cover, info);
+
+  const owner = document.createElement("button");
+  owner.className = "playlist-owner";
+  owner.type = "button";
+  owner.setAttribute("aria-label", "Открыть профиль пользователя");
+  attachProfileName(owner, playlist.ownerId, "");
+  card.append(owner);
 
   if (currentUser && (playlist.ownerId === currentUser.id || currentUser.isAdmin)) {
     const remove = document.createElement("button");
@@ -276,13 +386,6 @@ function makePlaylistCard(playlist) {
     remove.textContent = "Удалить";
     remove.setAttribute("aria-label", `Удалить плейлист «${playlist.name}»`);
     card.append(remove);
-  } else {
-    const owner = document.createElement("button");
-    owner.className = "playlist-owner";
-    owner.type = "button";
-    owner.dataset.openProfile = String(playlist.ownerId);
-    owner.textContent = `Профиль пользователя #${playlist.ownerId}`;
-    card.append(owner);
   }
   return card;
 }
@@ -333,12 +436,15 @@ function makeRandomTrackCard(track) {
 }
 
 function renderHome() {
-  const liked = tracks.filter((track) => likedTrackIds.has(track.id));
+  const liked = currentUser
+    ? tracks.filter((track) => likedTrackIds.has(track.id))
+    : tracks;
   const likedList = document.querySelector("#liked-track-list");
   likedList.replaceChildren(...liked.map(makeTrackRow));
   const likedEmpty = document.querySelector("#liked-empty");
   likedEmpty.classList.toggle("hidden", liked.length > 0);
-  likedEmpty.textContent = currentUser ? "Пока нет понравившихся песен." : "Войди, чтобы увидеть понравившиеся песни.";
+  document.querySelector("#liked-section-title").textContent = currentUser ? "Понравившиеся песни" : "Все песни";
+  likedEmpty.textContent = currentUser ? "Пока нет понравившихся песен." : "Публичных треков пока нет.";
 
   const randomTracks = randomTrackIds
     .map((id) => tracks.find((track) => track.id === id))
@@ -357,6 +463,7 @@ function renderHome() {
 function updateRandomEndNote() {
   const carousel = document.querySelector("#random-track-carousel");
   const note = document.querySelector("#random-end-note");
+  if (!carousel || !note) return;
   const hasTracks = randomTrackIds.length > 0;
   const atEnd = carousel.scrollLeft + carousel.clientWidth >= carousel.scrollWidth - 8;
   note.classList.toggle("hidden", !hasTracks || !atEnd);
@@ -396,8 +503,8 @@ function makeTrackRow(track, index) {
   const owner = document.createElement("button");
   owner.className = "track-owner-button";
   owner.type = "button";
-  owner.dataset.openProfile = String(track.uploaderId);
-  owner.textContent = "Профиль";
+  owner.setAttribute("aria-label", "Открыть профиль пользователя");
+  attachProfileName(owner, track.uploaderId, "Профиль");
 
   const like = document.createElement("button");
   like.className = `track-action${likedTrackIds.has(track.id) ? " liked" : ""}`;
@@ -535,12 +642,7 @@ function renderProfile() {
     playlistGrid.append(note);
   }
 
-  const profileTrackIDs = [...new Set(
-    profileData.reposts.flatMap((repost) => repost.id_music.map(Number)),
-  )].reverse();
-  const profileTracks = profileTrackIDs
-    .map((id) => tracks.find((track) => track.id === id))
-    .filter(Boolean);
+  const profileTracks = getProfileRepostTracks();
   const repostList = document.querySelector("#profile-reposts");
   const visibleReposts = profileTracks.slice(0, profileRepostCount);
   repostList.replaceChildren(...visibleReposts.map(makeRepostCard));
@@ -651,7 +753,16 @@ function makeRepostCard(track, index) {
 function renderPlayer() {
   const track = tracks.find((item) => item.id === currentTrackId);
   const likeButton = document.querySelector("#player-like-button");
+  const shuffleButton = document.querySelector("#shuffle-collection-button");
+  shuffleButton.classList.toggle("active", shuffleCollection);
+  shuffleButton.setAttribute("aria-pressed", String(shuffleCollection));
   if (!track) {
+    document.querySelector("#player-track-name").textContent = "Выбери трек";
+    document.querySelector("#player-artist-name").textContent = "Твоя музыка начнётся здесь";
+    document.querySelector("#player-cover").className = "mini-cover cover-sunset";
+    document.querySelector("#duration-time").textContent = "0:00";
+    document.querySelector("#player-play-button").textContent = "▶";
+    document.querySelector("#player-play-button").setAttribute("aria-label", "Воспроизвести");
     likeButton.classList.remove("liked");
     likeButton.disabled = !currentUser;
     return;
@@ -677,6 +788,7 @@ function render() {
   renderTracks();
   renderSuggestions();
   renderPlayer();
+  renderQueue();
   document.querySelector("#home-view").classList.toggle("hidden", activeView !== "home");
   document.querySelector("#library-view").classList.toggle("hidden", activeView !== "library");
   document.querySelector("#profile-view").classList.toggle("hidden", activeView !== "profile");
@@ -692,8 +804,132 @@ function render() {
   renderAdmin();
 }
 
+function getProfileRepostTracks() {
+  if (!profileData) return [];
+  const trackIds = [...new Set(
+    profileData.reposts.flatMap((repost) => repost.id_music.map(Number)),
+  )].reverse();
+  return trackIds.map((id) => tracks.find((track) => track.id === id)).filter(Boolean);
+}
+
+function trackIdsIn(element) {
+  return [...element.querySelectorAll("[data-play-track]")]
+    .map((button) => Number(button.dataset.playTrack));
+}
+
+function getPlaybackCollection(button) {
+  const collection = button.closest("#liked-track-list, #profile-reposts, #profile-uploaded-tracks, #track-list, #random-track-carousel");
+  if (!collection) return { trackIds: tracks.map((track) => track.id), name: "Все треки" };
+  if (collection.id === "liked-track-list") {
+    return {
+      trackIds: trackIdsIn(collection),
+      name: currentUser ? "Понравившиеся песни" : "Все треки",
+    };
+  }
+  if (collection.id === "profile-reposts") {
+    return { trackIds: getProfileRepostTracks().map((track) => track.id), name: "Репосты" };
+  }
+  if (collection.id === "profile-uploaded-tracks") {
+    return {
+      trackIds: [...(profileData?.uploadedTracks || [])]
+        .map(mapTrack)
+        .filter((track) => tracks.some((item) => item.id === track.id))
+        .map((track) => track.id),
+      name: "Добавленные треки",
+    };
+  }
+  if (collection.id === "track-list") {
+    return {
+      trackIds: trackIdsIn(collection),
+      name: showingAllTracks || !getSelectedPlaylist() ? "Все треки" : getSelectedPlaylist().name,
+    };
+  }
+  if (collection.id === "random-track-carousel") {
+    return { trackIds: trackIdsIn(collection), name: "Треки для тебя" };
+  }
+  return { trackIds: tracks.map((track) => track.id), name: "Все треки" };
+}
+
+function getUpcomingTracks() {
+  const queue = playbackQueueIds
+    .map((id) => tracks.find((track) => track.id === id))
+    .filter(Boolean);
+  if (queue.length < 2) return [];
+  const currentIndex = queue.findIndex((track) => track.id === currentTrackId);
+  const start = currentIndex < 0 ? 0 : currentIndex + 1;
+  return Array.from({ length: queue.length - (currentIndex < 0 ? 0 : 1) }, (_, index) =>
+    queue[(start + index) % queue.length]);
+}
+
+function renderQueue() {
+  const list = document.querySelector("#queue-list");
+  const upcoming = getUpcomingTracks();
+  if (document.querySelector("#queue-dialog").open) {
+    upcoming.forEach(loadQueueTrackDuration);
+  }
+  document.querySelector("#queue-collection-name").textContent = playbackCollectionName;
+  document.querySelector("#queue-empty").classList.toggle("hidden", upcoming.length > 0);
+  list.replaceChildren(...upcoming.map((track) => {
+    const row = document.createElement("div");
+    row.className = "queue-row";
+    const title = document.createElement("span");
+    title.className = `queue-track-title${skippedTrackIds.has(track.id) ? " skipped" : ""}`;
+    title.textContent = track.title;
+    const duration = document.createElement("span");
+    duration.className = "queue-track-duration";
+    duration.textContent = track.duration;
+    const remove = document.createElement("button");
+    remove.className = `queue-remove-button${skippedTrackIds.has(track.id) ? " restore" : ""}`;
+    remove.type = "button";
+    remove.dataset.toggleQueueTrack = String(track.id);
+    remove.textContent = skippedTrackIds.has(track.id) ? "✓" : "×";
+    remove.setAttribute("aria-label", skippedTrackIds.has(track.id)
+      ? `Вернуть «${track.title}» в очередь`
+      : `Пропустить «${track.title}»`);
+    row.append(title, duration, remove);
+    return row;
+  }));
+}
+
+function loadQueueTrackDuration(track) {
+  if (track.durationKnown || !track.audioUrl || queueMetadataLoads.has(track.id)) return;
+  const metadataAudio = new Audio();
+  queueMetadataLoads.set(track.id, metadataAudio);
+  const finish = () => {
+    queueMetadataLoads.delete(track.id);
+    metadataAudio.removeAttribute("src");
+  };
+  metadataAudio.addEventListener("loadedmetadata", () => {
+    track.duration = Number.isFinite(metadataAudio.duration) && metadataAudio.duration > 0
+      ? formatDuration(metadataAudio.duration)
+      : "—:—";
+    track.durationKnown = true;
+    finish();
+    renderQueue();
+  }, { once: true });
+  metadataAudio.addEventListener("error", () => {
+    track.duration = "—:—";
+    track.durationKnown = true;
+    finish();
+    renderQueue();
+  }, { once: true });
+  metadataAudio.preload = "metadata";
+  metadataAudio.src = track.audioUrl;
+  metadataAudio.load();
+}
+
+function toggleQueueTrack(trackId) {
+  if (trackId === currentTrackId) return;
+  if (skippedTrackIds.has(trackId)) skippedTrackIds.delete(trackId);
+  else skippedTrackIds.add(trackId);
+  renderQueue();
+  if (skippedTrackIds.has(trackId) && getUpcomingTracks()[0]?.id === trackId) skipTrack(1);
+}
+
 function openHome() {
   activeView = "home";
+  profileUserId = null;
+  recordNavigation();
   document.querySelector("#home").scrollIntoView({ behavior: "smooth" });
   render();
 }
@@ -701,6 +937,8 @@ function openHome() {
 async function openAdmin() {
   if (!currentUser?.isAdmin) return;
   activeView = "admin";
+  profileUserId = null;
+  recordNavigation();
   adminData = null;
   render();
   const error = document.querySelector("#admin-error");
@@ -744,6 +982,7 @@ function setCurrentTrack(trackId) {
     showApiError("У этого трека нет доступного аудиофайла.");
     return;
   }
+  skippedTrackIds.delete(track.id);
   currentTrackId = track.id;
   audioPlayer.src = track.audioUrl;
   audioPlayer.load();
@@ -757,17 +996,56 @@ function setCurrentTrack(trackId) {
   render();
 }
 
+function shuffleTrackIds(trackIds) {
+  const shuffled = [...new Set(trackIds)];
+  for (let index = shuffled.length - 1; index > 0; index -= 1) {
+    const randomIndex = Math.floor(Math.random() * (index + 1));
+    [shuffled[index], shuffled[randomIndex]] = [shuffled[randomIndex], shuffled[index]];
+  }
+  return shuffled;
+}
+
+function shuffleCollectionQueue(currentId = null) {
+  const availableIds = activeCollectionTrackIds.filter((id) => !skippedTrackIds.has(id));
+  if (currentId === null || !availableIds.includes(currentId)) {
+    return shuffleTrackIds(availableIds);
+  }
+
+  const upcomingIds = shuffleTrackIds(availableIds.filter((id) => id !== currentId));
+  return [currentId, ...upcomingIds];
+}
+
+function selectTrack(trackId, collectionTrackIds, collectionName) {
+  const orderedIds = [...new Set(collectionTrackIds.map(Number))]
+    .filter((id) => tracks.some((track) => track.id === id));
+  if (!orderedIds.includes(trackId)) orderedIds.push(trackId);
+  activeCollectionTrackIds = orderedIds;
+  playbackQueueIds = shuffleCollection
+    ? shuffleCollectionQueue(trackId)
+    : orderedIds;
+  playbackCollectionName = collectionName;
+  if (currentTrackId === trackId) togglePlayback();
+  else setCurrentTrack(trackId);
+  renderQueue();
+}
+
 function togglePlayback() {
   if (currentTrackId === null) {
-    const firstTrack = getVisibleTracks()[0] || tracks[0];
-    if (firstTrack) setCurrentTrack(firstTrack.id);
+    const collection = getDefaultPlaybackCollection();
+    if (collection.trackIds.length > 0) {
+      selectTrack(collection.trackIds[0], collection.trackIds, collection.name);
+    }
     return;
   }
   if (audioPlayer.paused) {
     audioPlayer.play().then(() => {
       isPlaying = true;
       render();
-    }).catch((error) => showApiError(`Не удалось воспроизвести трек: ${error.message}`));
+    }).catch((error) => {
+      isPlaying = false;
+      showApiError(`Не удалось воспроизвести трек: ${error.message}`);
+      render();
+    });
   } else {
     audioPlayer.pause();
     isPlaying = false;
@@ -775,14 +1053,50 @@ function togglePlayback() {
   }
 }
 
-function skipTrack(direction) {
-  const queue = getVisibleTracks();
+function getDefaultPlaybackCollection() {
+  if (activeView === "library") {
+    const playlist = getSelectedPlaylist();
+    const visibleTracks = getVisibleTracks();
+    return {
+      trackIds: visibleTracks.map((track) => track.id),
+      name: showingAllTracks || !playlist ? "Все треки" : playlist.name,
+    };
+  }
+  if (activeView === "home" && currentUser) {
+    return {
+      trackIds: tracks.filter((track) => likedTrackIds.has(track.id)).map((track) => track.id),
+      name: "Понравившиеся песни",
+    };
+  }
+  if (activeView === "profile" && profileData) {
+    const repostTrackIds = getProfileRepostTracks().map((track) => track.id);
+    if (repostTrackIds.length > 0) return { trackIds: repostTrackIds, name: "Репосты" };
+    const uploadedTrackIds = profileData.uploadedTracks
+      .map((track) => Number(track.id))
+      .filter((id) => tracks.some((track) => track.id === id));
+    if (uploadedTrackIds.length > 0) return { trackIds: uploadedTrackIds, name: "Добавленные треки" };
+  }
+  return { trackIds: tracks.map((track) => track.id), name: "Все треки" };
+}
+
+function skipTrack(direction, allowCurrent = false) {
+  const queue = playbackQueueIds
+    .map((id) => tracks.find((track) => track.id === id))
+    .filter(Boolean);
   if (queue.length === 0) return;
   const index = queue.findIndex((track) => track.id === currentTrackId);
-  const nextIndex = index < 0
-    ? 0
-    : (index + direction + queue.length) % queue.length;
-  setCurrentTrack(queue[nextIndex].id);
+  let nextIndex = index;
+  const attempts = allowCurrent ? queue.length : Math.max(0, queue.length - 1);
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    nextIndex = index < 0 && direction > 0
+      ? 0
+      : (nextIndex + direction + queue.length) % queue.length;
+    if (!skippedTrackIds.has(queue[nextIndex].id)
+      && (allowCurrent || queue[nextIndex].id !== currentTrackId)) {
+      setCurrentTrack(queue[nextIndex].id);
+      return;
+    }
+  }
 }
 
 async function toggleLike(trackId) {
@@ -860,7 +1174,9 @@ async function fetchProfile(userId) {
 }
 
 async function openProfile(userId) {
+  profileUserId = userId;
   activeView = "profile";
+  recordNavigation();
   profileRepostCount = 25;
   profileData = null;
   render();
@@ -927,6 +1243,8 @@ function openPlaylist(playlistId) {
   selectedPlaylistId = playlist.id;
   showingAllTracks = false;
   activeView = "library";
+  profileUserId = null;
+  recordNavigation();
   render();
 }
 
@@ -991,28 +1309,45 @@ document.querySelector("#playlist-nav").addEventListener("click", (event) => {
 });
 
 document.querySelector("#public-playlist-grid").addEventListener("click", (event) => {
-  const openButton = event.target.closest("[data-select-playlist]");
-  if (openButton) {
-    openPlaylist(Number(openButton.dataset.selectPlaylist));
+  const profileButton = event.target.closest("[data-open-profile]");
+  if (profileButton) {
+    openProfile(Number(profileButton.dataset.openProfile));
     return;
   }
-  const profileButton = event.target.closest("[data-open-profile]");
-  if (profileButton) openProfile(Number(profileButton.dataset.openProfile));
+  const playlistCard = event.target.closest(".public-playlist-card[data-select-playlist]");
+  if (playlistCard && !event.target.closest("[data-delete-playlist]")) {
+    openPlaylist(Number(playlistCard.dataset.selectPlaylist));
+  }
 });
 
 document.querySelector("#profile-playlists").addEventListener("click", (event) => {
-  const openButton = event.target.closest("[data-select-playlist]");
-  if (openButton) openPlaylist(Number(openButton.dataset.selectPlaylist));
   const profileButton = event.target.closest("[data-open-profile]");
-  if (profileButton) openProfile(Number(profileButton.dataset.openProfile));
+  if (profileButton) {
+    openProfile(Number(profileButton.dataset.openProfile));
+    return;
+  }
+  const playlistCard = event.target.closest(".public-playlist-card[data-select-playlist]");
+  if (playlistCard && !event.target.closest("[data-delete-playlist]")) {
+    openPlaylist(Number(playlistCard.dataset.selectPlaylist));
+  }
+});
+
+document.querySelectorAll("#public-playlist-grid, #profile-playlists").forEach((container) => {
+  container.addEventListener("keydown", (event) => {
+    const playlistCard = event.target.closest(".public-playlist-card[data-select-playlist]");
+    if (playlistCard && event.target === playlistCard && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      openPlaylist(Number(playlistCard.dataset.selectPlaylist));
+    }
+  });
 });
 
 async function handleTrackAction(event) {
   const playButton = event.target.closest("[data-play-track]");
   if (playButton) {
     const trackId = Number(playButton.dataset.playTrack);
-    if (currentTrackId === trackId) togglePlayback();
-    else setCurrentTrack(trackId);
+    const collection = getPlaybackCollection(playButton);
+    selectTrack(trackId, collection.trackIds, collection.name);
     return;
   }
   const likeButton = event.target.closest("[data-like-track]");
@@ -1078,22 +1413,45 @@ document.querySelector("#profile-load-more").addEventListener("click", () => {
 });
 
 document.querySelector("#search-input").addEventListener("input", () => {
+  const search = document.querySelector("#search-input").value.trim();
+  const enteringLibrary = activeView !== "library" && search.length > 0;
   showingAllTracks = true;
-  if (document.querySelector("#search-input").value.trim()) activeView = "library";
+  if (search) activeView = "library";
+  if (enteringLibrary) recordNavigation();
+  else replaceNavigation();
   render();
 });
 
 document.querySelector("#show-all-button").addEventListener("click", () => {
   showingAllTracks = true;
   activeView = "library";
+  recordNavigation();
   render();
   document.querySelector("#search-input").focus();
 });
 
 document.querySelector("#play-playlist-button").addEventListener("click", () => {
   const playlist = getSelectedPlaylist();
-  const firstTrackId = playlist?.trackIds[0] ?? getVisibleTracks()[0]?.id;
-  if (firstTrackId) setCurrentTrack(firstTrackId);
+  const queue = getVisibleTracks();
+  const collectionTrackIds = queue.map((track) => track.id);
+  if (collectionTrackIds.length > 0) {
+    const collectionName = showingAllTracks || !playlist ? "Все треки" : playlist.name;
+    let firstTrackId = collectionTrackIds[0];
+    if (shuffleCollection) {
+      const activeQueueMatchesCollection = activeCollectionTrackIds.length === collectionTrackIds.length
+        && activeCollectionTrackIds.every((id) => collectionTrackIds.includes(id));
+      if (!activeQueueMatchesCollection) {
+        activeCollectionTrackIds = collectionTrackIds;
+        playbackQueueIds = shuffleTrackIds(collectionTrackIds);
+      }
+      firstTrackId = playbackQueueIds.find((id) => collectionTrackIds.includes(id)) || firstTrackId;
+    }
+    selectTrack(
+      firstTrackId,
+      collectionTrackIds,
+      collectionName,
+    );
+  }
   else showApiError("В этой подборке пока нет треков.");
 });
 
@@ -1111,6 +1469,28 @@ document.querySelector("#add-to-playlist-button").addEventListener("click", () =
 });
 
 document.querySelector("#player-play-button").addEventListener("click", togglePlayback);
+document.querySelector("#shuffle-collection-button").addEventListener("click", () => {
+  const currentCollection = getDefaultPlaybackCollection();
+  const useCurrentViewCollection = activeView === "library"
+    || activeCollectionTrackIds.length === 0
+    || currentTrackId === null
+    || !activeCollectionTrackIds.includes(currentTrackId);
+  if (useCurrentViewCollection) {
+    const collection = currentCollection;
+    activeCollectionTrackIds = collection.trackIds;
+    playbackCollectionName = collection.name;
+  }
+  shuffleCollection = !shuffleCollection;
+  if (shuffleCollection) {
+    const currentId = currentTrackId !== null && activeCollectionTrackIds.includes(currentTrackId)
+      ? currentTrackId
+      : null;
+    playbackQueueIds = shuffleCollectionQueue(currentId);
+  } else {
+    playbackQueueIds = [...activeCollectionTrackIds];
+  }
+  render();
+});
 document.querySelector("#player-like-button").addEventListener("click", () => {
   if (currentTrackId !== null) toggleLike(currentTrackId);
 });
@@ -1122,15 +1502,25 @@ document.querySelector("#seek-input").addEventListener("input", (event) => {
   }
 });
 document.querySelector("#volume-input").addEventListener("input", (event) => {
-  audioPlayer.volume = Number(event.currentTarget.value) / 100;
+  audioPlayer.volume = 0.01 + Number(event.currentTarget.value) / 100 * 0.99;
+});
+document.querySelector(".queue-icon").addEventListener("click", () => {
+  document.querySelector("#queue-dialog").showModal();
+  renderQueue();
+});
+document.querySelector("#queue-list").addEventListener("click", (event) => {
+  const toggleButton = event.target.closest("[data-toggle-queue-track]");
+  if (toggleButton) toggleQueueTrack(Number(toggleButton.dataset.toggleQueueTrack));
 });
 
 audioPlayer.addEventListener("loadedmetadata", () => {
   const track = tracks.find((item) => item.id === currentTrackId);
   if (track && Number.isFinite(audioPlayer.duration)) {
     track.duration = formatDuration(audioPlayer.duration);
+    track.durationKnown = true;
     document.querySelector("#duration-time").textContent = track.duration;
     renderTracks();
+    renderQueue();
   }
 });
 audioPlayer.addEventListener("timeupdate", () => {
@@ -1138,8 +1528,25 @@ audioPlayer.addEventListener("timeupdate", () => {
   document.querySelector("#elapsed-time").textContent = formatDuration(audioPlayer.currentTime);
   document.querySelector("#seek-input").value = String(audioPlayer.currentTime / audioPlayer.duration * 100);
 });
+audioPlayer.addEventListener("play", () => {
+  isPlaying = true;
+  render();
+});
+audioPlayer.addEventListener("pause", () => {
+  if (!audioPlayer.paused) return;
+  isPlaying = false;
+  render();
+});
 audioPlayer.addEventListener("ended", () => {
-  if (getVisibleTracks().length > 1) skipTrack(1);
+  const currentIndex = playbackQueueIds.indexOf(currentTrackId);
+  if (shuffleCollection && currentIndex === playbackQueueIds.length - 1) {
+    playbackQueueIds = shuffleCollectionQueue(currentTrackId);
+    if (playbackQueueIds.length > 1) {
+      skipTrack(1);
+      return;
+    }
+  }
+  if (playbackQueueIds.length > 0) skipTrack(1, true);
   else {
     isPlaying = false;
     render();
@@ -1189,6 +1596,8 @@ document.querySelector("#playlist-form").addEventListener("submit", async (event
     selectedPlaylistId = playlist.id;
     showingAllTracks = false;
     activeView = "library";
+    profileUserId = null;
+    recordNavigation();
     form.reset();
     playlistDialog.close();
     hideApiError();
@@ -1241,6 +1650,7 @@ document.querySelector("#discover-nav-link").addEventListener("click", (event) =
   event.preventDefault();
   showingAllTracks = true;
   activeView = "library";
+  recordNavigation();
   render();
   document.querySelector("#search-input").focus();
 });
@@ -1258,7 +1668,17 @@ document.querySelectorAll("[data-close-dialog]").forEach((button) => {
   button.addEventListener("click", () => button.closest("dialog").close());
 });
 
+document.querySelector("#history-back-button").addEventListener("click", () => restoreNavigation(-1));
+document.querySelector("#history-forward-button").addEventListener("click", () => restoreNavigation(1));
+
 document.addEventListener("keydown", (event) => {
+  if (event.code === "Space") {
+    if (event.target instanceof Element
+      && event.target.closest("input, textarea, select, [contenteditable='true'], [role='textbox']")) return;
+    event.preventDefault();
+    if (!event.repeat) togglePlayback();
+    return;
+  }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
     event.preventDefault();
     document.querySelector("#search-input").focus();
@@ -1266,13 +1686,16 @@ document.addEventListener("keydown", (event) => {
 });
 
 async function initialize() {
+  navigationHistory = [navigationState()];
+  navigationIndex = 0;
+  updateNavigationButtons();
   try {
     currentUser = await api("/api/session");
   } catch (error) {
     if (error.status !== 401) showApiError(`Не удалось проверить сессию: ${error.message}`);
   }
   await refreshData();
-  audioPlayer.volume = Number(document.querySelector("#volume-input").value) / 100;
+  audioPlayer.volume = 0.01 + Number(document.querySelector("#volume-input").value) / 100 * 0.99;
   window.setInterval(() => refreshData({ silent: true }), 10000);
 }
 
