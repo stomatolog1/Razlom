@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -71,7 +72,6 @@ func (h *MusicHandler) Create(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-
 	file, err := c.FormFile("audio")
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "audio file is required"})
@@ -96,6 +96,7 @@ func (h *MusicHandler) Create(c *gin.Context) {
 	}
 	filename := hex.EncodeToString(randomName) + extension
 	diskPath := filepath.Join(h.uploadDir, filename)
+
 	if err := os.MkdirAll(h.uploadDir, 0750); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to prepare audio storage"})
 		return
@@ -126,6 +127,21 @@ func (h *MusicHandler) Create(c *gin.Context) {
 		return
 	}
 
+	parsed, parseErr := h.service.ParseMusic(diskPath)
+	if parseErr != nil {
+		log.Printf("parse uploaded music metadata: %v", parseErr)
+	}
+	mergeParsedMusicMetadata(&req, parsed)
+	if strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.Artist) == "" {
+		_ = os.Remove(diskPath)
+		if parseErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "could not read music metadata"})
+		} else {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "music title or artist could not be identified"})
+		}
+		return
+	}
+
 	audioURL := "/uploads/" + filename
 	music, err := h.service.CreateMusic(req, CurrentUserID(c), audioURL)
 	if err != nil {
@@ -135,6 +151,21 @@ func (h *MusicHandler) Create(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusCreated, music)
+}
+
+func mergeParsedMusicMetadata(req *model.NewMusicRequest, parsed model.NewMusicRequest) {
+	if strings.TrimSpace(req.Name) == "" {
+		req.Name = parsed.Name
+	}
+	if strings.TrimSpace(req.Artist) == "" {
+		req.Artist = parsed.Artist
+	}
+	if strings.TrimSpace(req.Genre) == "" {
+		req.Genre = strings.TrimSpace(parsed.Genre)
+		if req.Genre == "" {
+			req.Genre = "Другое"
+		}
+	}
 }
 
 func (h *MusicHandler) Delete(c *gin.Context) {

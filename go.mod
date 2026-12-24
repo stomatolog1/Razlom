@@ -3,8 +3,10 @@ module example/mymodule
 go 1.26.0
 
 require (
+	github.com/dhowden/tag v0.0.0-20240417053706-3d75831295e8
 	github.com/gin-gonic/gin v1.12.0
 	github.com/glebarez/sqlite v1.11.0
+	github.com/jo-hoe/chromaprint v0.0.0-20260720100458-7d84e6fe5a66
 	github.com/joho/godotenv v1.5.1
 	golang.org/x/crypto v0.58.0
 	gorm.io/gorm v1.31.2

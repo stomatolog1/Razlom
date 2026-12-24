@@ -8,7 +8,9 @@ import (
 )
 
 type Config struct {
-	SessionSecret string
+	SessionSecret   string
+	AcoustIDAppKey  string
+	AcoustIDUserKey string
 }
 
 func Load() (*Config, error) {
@@ -16,7 +18,9 @@ func Load() (*Config, error) {
 	}
 
 	cfg := &Config{
-		SessionSecret: os.Getenv("SESSION_SECRET"),
+		SessionSecret:   os.Getenv("SESSION_SECRET"),
+		AcoustIDAppKey:  os.Getenv("ACOUSTID_APP_KEY"),
+		AcoustIDUserKey: os.Getenv("ACOUSTID_USER_KEY"),
 	}
 
 	if len(cfg.SessionSecret) < 32 {

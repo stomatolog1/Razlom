@@ -244,14 +244,8 @@
           <button class="icon-button close-button" type="button" data-close-dialog aria-label="Закрыть">×</button>
         </div>
         <p class="api-error hidden" id="track-form-error" role="alert"></p>
-        <label class="field-label">Название трека<input name="name" required maxlength="80" placeholder="Например, Город спит"></label>
-        <label class="field-label">Исполнитель<input name="artist" required maxlength="60" placeholder="Имя артиста"></label>
-        <label class="field-label">Жанр
-          <select name="genre" required>
-            <option>Электроника</option><option>Инди</option><option>Хип-хоп</option><option>Рок</option><option>Другое</option>
-          </select>
-        </label>
         <label class="field-label">Аудиофайл<input name="audio" type="file" accept=".mp3,.m4a,.aac,.ogg,.wav,.flac,.webm,audio/*" required></label>
+        <p class="form-hint">Название и исполнитель будут взяты из метаданных или найдены автоматически. Если жанр определить не удастся, будет выбрано «Другое».</p>
         <div class="modal-actions">
           <button class="outline-button" type="button" data-close-dialog>Отмена</button>
           <button class="play-featured-button" type="submit">Опубликовать трек</button>

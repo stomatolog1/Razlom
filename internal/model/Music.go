@@ -12,7 +12,7 @@ type Music struct {
 }
 
 type NewMusicRequest struct {
-	Name   string `form:"name" binding:"required,max=80"`
-	Artist string `form:"artist" binding:"required,max=80"`
-	Genre  string `form:"genre" binding:"required,max=40"`
+	Name   string `form:"name" json:"name" binding:"max=80"`
+	Artist string `form:"artist" json:"artist" binding:"max=80"`
+	Genre  string `form:"genre" json:"genre" binding:"max=40"`
 }

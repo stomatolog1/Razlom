@@ -136,6 +136,42 @@ func sendAudio(router http.Handler, path string, cookie *http.Cookie) *httptest.
 	return response
 }
 
+func TestMergeParsedMusicMetadataDefaultsUnavailableGenre(t *testing.T) {
+	req := model.NewMusicRequest{}
+	parsed := model.NewMusicRequest{
+		Name:   "Бит шатает голову",
+		Artist: "Хаски",
+	}
+
+	mergeParsedMusicMetadata(&req, parsed)
+
+	if req.Name != parsed.Name || req.Artist != parsed.Artist {
+		t.Fatalf("parsed title and artist were not copied: %+v", req)
+	}
+	if req.Genre != "Другое" {
+		t.Errorf("genre = %q, want fallback %q", req.Genre, "Другое")
+	}
+}
+
+func TestMergeParsedMusicMetadataPreservesProvidedFields(t *testing.T) {
+	req := model.NewMusicRequest{
+		Name:   "Existing title",
+		Artist: "Existing artist",
+		Genre:  "Existing genre",
+	}
+	parsed := model.NewMusicRequest{
+		Name:   "Parsed title",
+		Artist: "Parsed artist",
+		Genre:  "Parsed genre",
+	}
+
+	mergeParsedMusicMetadata(&req, parsed)
+
+	if req.Name != "Existing title" || req.Artist != "Existing artist" || req.Genre != "Existing genre" {
+		t.Errorf("provided metadata was overwritten: %+v", req)
+	}
+}
+
 func TestRegistrationAndLoginUseHashedPasswords(t *testing.T) {
 	router, _, _ := newAppTestRouter(t)
 	cookie, user := registerTestUser(t, router, "listener", "Listener")
