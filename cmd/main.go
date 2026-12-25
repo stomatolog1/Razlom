@@ -44,7 +44,7 @@ func main() {
 	userService := servise.NewUserService(userRepository)
 	deletionRepository := repository.NewDeletionRepository(db)
 	musicRepository := repository.NewMusicRepository(db)
-	musicService := servise.NewMusicService(musicRepository, cfg.AcoustIDAppKey, cfg.AcoustIDUserKey)
+	musicService := servise.NewMusicService(musicRepository, cfg.AcoustIDAppKey)
 	likeRepository := repository.NewLikeRepository(db)
 	likeService := servise.NewLikeService(likeRepository)
 	playlistRepository := repository.NewPlaylistRepository(db)

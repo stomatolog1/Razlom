@@ -310,7 +310,6 @@ function updateAccountControls() {
   authButton.textContent = currentUser ? "Выйти" : "Войти";
   authButton.setAttribute("aria-label", currentUser ? "Выйти из аккаунта" : "Войти");
   document.querySelector("#user-name").textContent = currentUser?.username || "Гость";
-  document.querySelector("#user-status").textContent = currentUser?.isAdmin ? "Администратор" : currentUser ? "Слушатель" : "Публичный каталог";
   document.querySelector("#user-avatar").textContent = currentUser?.username?.slice(0, 1).toLocaleUpperCase("ru") || "?";
   addTrackButton.classList.toggle("hidden", !currentUser);
   profileNavLink.setAttribute("aria-label", currentUser ? "Открыть мой профиль" : "Войти, чтобы открыть профиль");
@@ -457,16 +456,6 @@ function renderHome() {
     note.textContent = "Пока нет треков для рекомендаций.";
     carousel.append(note);
   }
-  updateRandomEndNote();
-}
-
-function updateRandomEndNote() {
-  const carousel = document.querySelector("#random-track-carousel");
-  const note = document.querySelector("#random-end-note");
-  if (!carousel || !note) return;
-  const hasTracks = randomTrackIds.length > 0;
-  const atEnd = carousel.scrollLeft + carousel.clientWidth >= carousel.scrollWidth - 8;
-  note.classList.toggle("hidden", !hasTracks || !atEnd);
 }
 
 function makeTrackRow(track, index) {
@@ -649,9 +638,7 @@ function renderProfile() {
   document.querySelector("#profile-empty").classList.toggle("hidden", profileTracks.length !== 0);
   document.querySelector("#profile-load-more").classList.toggle("hidden", profileRepostCount >= profileTracks.length);
 
-  const uploadedTracks = (profileData.uploadedTracks || [])
-    .map(mapTrack)
-    .filter((track) => tracks.some((item) => item.id === track.id));
+  const uploadedTracks = getProfileUploadedTracks();
   const uploadedList = document.querySelector("#profile-uploaded-tracks");
   uploadedList.replaceChildren(...uploadedTracks.map(makeTrackRow));
   document.querySelector("#profile-tracks-empty").classList.toggle("hidden", uploadedTracks.length !== 0);
@@ -799,7 +786,6 @@ function render() {
       : link.id === `${activeView}-nav-link`;
     link.classList.toggle("active", activeLink);
   });
-  updateRandomEndNote();
   renderProfile();
   renderAdmin();
 }
@@ -810,6 +796,12 @@ function getProfileRepostTracks() {
     profileData.reposts.flatMap((repost) => repost.id_music.map(Number)),
   )].reverse();
   return trackIds.map((id) => tracks.find((track) => track.id === id)).filter(Boolean);
+}
+
+function getProfileUploadedTracks() {
+  return (profileData?.uploadedTracks || [])
+    .map(mapTrack)
+    .filter((track) => tracks.some((item) => item.id === track.id));
 }
 
 function trackIdsIn(element) {
@@ -831,10 +823,7 @@ function getPlaybackCollection(button) {
   }
   if (collection.id === "profile-uploaded-tracks") {
     return {
-      trackIds: [...(profileData?.uploadedTracks || [])]
-        .map(mapTrack)
-        .filter((track) => tracks.some((item) => item.id === track.id))
-        .map((track) => track.id),
+      trackIds: getProfileUploadedTracks().map((track) => track.id),
       name: "Добавленные треки",
     };
   }
@@ -844,10 +833,7 @@ function getPlaybackCollection(button) {
       name: showingAllTracks || !getSelectedPlaylist() ? "Все треки" : getSelectedPlaylist().name,
     };
   }
-  if (collection.id === "random-track-carousel") {
-    return { trackIds: trackIdsIn(collection), name: "Треки для тебя" };
-  }
-  return { trackIds: tracks.map((track) => track.id), name: "Все треки" };
+  return { trackIds: trackIdsIn(collection), name: "Треки для тебя" };
 }
 
 function getUpcomingTracks() {
@@ -1308,28 +1294,18 @@ document.querySelector("#playlist-nav").addEventListener("click", (event) => {
   openPlaylist(Number(link.dataset.playlistId));
 });
 
-document.querySelector("#public-playlist-grid").addEventListener("click", (event) => {
-  const profileButton = event.target.closest("[data-open-profile]");
-  if (profileButton) {
-    openProfile(Number(profileButton.dataset.openProfile));
-    return;
-  }
-  const playlistCard = event.target.closest(".public-playlist-card[data-select-playlist]");
-  if (playlistCard && !event.target.closest("[data-delete-playlist]")) {
-    openPlaylist(Number(playlistCard.dataset.selectPlaylist));
-  }
-});
-
-document.querySelector("#profile-playlists").addEventListener("click", (event) => {
-  const profileButton = event.target.closest("[data-open-profile]");
-  if (profileButton) {
-    openProfile(Number(profileButton.dataset.openProfile));
-    return;
-  }
-  const playlistCard = event.target.closest(".public-playlist-card[data-select-playlist]");
-  if (playlistCard && !event.target.closest("[data-delete-playlist]")) {
-    openPlaylist(Number(playlistCard.dataset.selectPlaylist));
-  }
+document.querySelectorAll("#public-playlist-grid, #profile-playlists").forEach((container) => {
+  container.addEventListener("click", (event) => {
+    const profileButton = event.target.closest("[data-open-profile]");
+    if (profileButton) {
+      openProfile(Number(profileButton.dataset.openProfile));
+      return;
+    }
+    const playlistCard = event.target.closest(".public-playlist-card[data-select-playlist]");
+    if (playlistCard && !event.target.closest("[data-delete-playlist]")) {
+      openPlaylist(Number(playlistCard.dataset.selectPlaylist));
+    }
+  });
 });
 
 document.querySelectorAll("#public-playlist-grid, #profile-playlists").forEach((container) => {
@@ -1389,11 +1365,6 @@ document.addEventListener("click", async (event) => {
     await deleteUser(Number(deleteUserButton.dataset.deleteUser));
     return;
   }
-  const deleteTrackButton = event.target.closest("[data-delete-track]");
-  if (deleteTrackButton && !deleteTrackButton.closest(".track-row")) {
-    await deleteTrack(Number(deleteTrackButton.dataset.deleteTrack));
-    return;
-  }
   const carouselButton = event.target.closest("[data-scroll-carousel]");
   if (carouselButton) {
     const carousel = document.getElementById(carouselButton.dataset.scrollCarousel);
@@ -1406,7 +1377,10 @@ document.addEventListener("click", async (event) => {
   }
 });
 
-document.querySelector("#random-track-carousel").addEventListener("scroll", updateRandomEndNote, { passive: true });
+document.querySelector("#admin-music-list").addEventListener("click", async (event) => {
+  const deleteTrackButton = event.target.closest("[data-delete-track]");
+  if (deleteTrackButton) await deleteTrack(Number(deleteTrackButton.dataset.deleteTrack));
+});
 document.querySelector("#profile-load-more").addEventListener("click", () => {
   profileRepostCount += 25;
   renderProfile();

@@ -53,7 +53,7 @@ func newAppTestRouter(t *testing.T) (*gin.Engine, string, *gorm.DB) {
 	playlistRepository := repository.NewPlaylistRepository(db)
 	deletionRepository := repository.NewDeletionRepository(db)
 	userService := servise.NewUserService(userRepository)
-	musicService := servise.NewMusicService(musicRepository)
+	musicService := servise.NewMusicService(musicRepository, "")
 	likeService := servise.NewLikeService(repository.NewLikeRepository(db))
 	playlistService := servise.NewPlaylistService(playlistRepository)
 	repostService := servise.NewRepostService(repository.NewRepostRepository(db))

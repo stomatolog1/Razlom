@@ -31,8 +31,7 @@ func TestLookupAcoustIDOnlyRequestsMissingGenre(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			calls := 0
 			service := &MusicService{
-				appKey:  "test-app-key",
-				userKey: "test-user-key",
+				appKey: "test-app-key",
 				client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 					calls++
 					switch req.URL.Host {
@@ -43,8 +42,8 @@ func TestLookupAcoustIDOnlyRequestsMissingGenre(t *testing.T) {
 						if got := req.Header.Get("Acoustid-App-Key"); got != "test-app-key" {
 							t.Errorf("AcoustID app key header = %q, want configured key", got)
 						}
-						if got := req.Header.Get("Acoustid-User-Key"); got != "test-user-key" {
-							t.Errorf("AcoustID user key header = %q, want configured user key", got)
+						if got := req.Header.Get("Acoustid-User-Key"); got != "" {
+							t.Errorf("AcoustID user key header = %q, want empty", got)
 						}
 						if err := req.ParseForm(); err != nil {
 							t.Fatalf("parse AcoustID form: %v", err)
